@@ -32,3 +32,11 @@ def test_quote_6pm_weekday_peak():
     q = pricing.quote(400, "2026-12-14", 18, 1)
     assert q["lines"][0]["rate"] == 500
     assert q["total"] == 590
+
+
+def test_9pm_one_hour_slot_allowed(client):
+    assert pricing.check_slot(21, 1) is None
+    assert pricing.check_slot(20, 3) == "Arena closes at 22:00"
+    resp = client.get("/api/quote?court_id=4&date=2026-12-15&start_hour=21&hours=1")
+    assert resp.status_code == 200
+    assert resp.get_json()["total"] == 590
