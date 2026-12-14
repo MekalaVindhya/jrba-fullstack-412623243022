@@ -1,4 +1,3 @@
-// app.js - Aadukalam Sports Arena booking page logic
 
 const state = {
   user: null,
@@ -20,6 +19,9 @@ const el = {
   quote: document.getElementById("quote"),
   bookBtn: document.getElementById("book-btn"),
   myBookings: document.getElementById("my-bookings"),
+  staffSection: document.getElementById("staff-section"),
+  staffDateLabel: document.getElementById("staff-date-label"),
+  staffBookings: document.getElementById("staff-bookings"),
 };
 
 function showMessage(text, type) {
@@ -49,7 +51,7 @@ function formatApiError(data, status) {
   return base;
 }
 
-// AI-assisted (Gemini), checked by me
+
 async function apiFetch(url, options) {
   let response;
   try {
@@ -80,10 +82,12 @@ function renderAuthState() {
       "Logged in as " + state.user.name + " (" + state.user.role + ")";
     el.authStatus.hidden = false;
     el.authForms.hidden = true;
+    el.staffSection.hidden = state.user.role !== "staff";
   } else {
     el.userInfo.textContent = "";
     el.authStatus.hidden = true;
     el.authForms.hidden = false;
+    el.staffSection.hidden = true;
   }
 }
 
@@ -105,7 +109,7 @@ function updateQuotePlaceholder() {
   }
 }
 
-// AI-assisted (Gemini), checked by me
+
 async function loadQuote() {
   if (state.selectedHour === null) {
     updateQuotePlaceholder();
@@ -128,7 +132,7 @@ async function loadQuote() {
   }
 }
 
-// AI-assisted (Gemini), checked by me
+
 async function loadSlots() {
   const courtId = el.courtSelect.value;
   const playDate = el.dateInput.value;
@@ -143,6 +147,23 @@ async function loadSlots() {
   try {
     const params = new URLSearchParams({ date: playDate });
     const data = await apiFetch("/api/courts/" + courtId + "/slots?" + params.toString());
+
+    const slotOwners = new Map();
+    if (state.user && state.user.role === "staff") {
+      try {
+        const adminData = await apiFetch("/api/admin/bookings?" + params.toString());
+        for (const booking of adminData.bookings) {
+          if (booking.court_id === Number(courtId) && booking.status === "booked") {
+            for (let hr = booking.start_hour; hr < booking.start_hour + booking.hours; hr++) {
+              slotOwners.set(hr, booking.customer_name);
+            }
+          }
+        }
+      } catch (_ignored) {
+        // Staff list error will be reported by loadStaffBookings if needed.
+      }
+    }
+
     el.slots.replaceChildren();
 
     for (const slot of data.slots) {
@@ -164,6 +185,9 @@ async function loadSlots() {
       } else {
         btn.className = "slot-btn booked";
         btn.disabled = true;
+        if (slotOwners.has(slot.hour)) {
+          btn.title = "Booked by " + slotOwners.get(slot.hour);
+        }
       }
       el.slots.appendChild(btn);
     }
@@ -173,7 +197,43 @@ async function loadSlots() {
   }
 }
 
-// AI-assisted (Gemini), checked by me
+function createBookingListItem(booking, showCustomer) {
+  const li = document.createElement("li");
+  li.dataset.id = String(booking.id);
+
+  const summary = document.createElement("span");
+  const durationLabel = booking.hours === 1 ? "1 h" : booking.hours + " h";
+  const customerPart = showCustomer ? " – Customer: " + booking.customer_name : "";
+  summary.textContent =
+    "#" +
+    booking.id +
+    " " +
+    booking.court_name +
+    customerPart +
+    ", " +
+    booking.play_date +
+    ", " +
+    slotLabel(booking.start_hour) +
+    " (" +
+    durationLabel +
+    ") – " +
+    formatRupees(booking.amount) +
+    " – " +
+    booking.status;
+  li.appendChild(summary);
+
+  if (booking.status === "booked") {
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "cancel-btn";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", () => cancelBooking(booking.id));
+    li.appendChild(cancelBtn);
+  }
+
+  return li;
+}
+
 async function loadMyBookings() {
   el.myBookings.replaceChildren();
   if (!state.user) {
@@ -193,38 +253,40 @@ async function loadMyBookings() {
     }
 
     for (const booking of data.bookings) {
-      const li = document.createElement("li");
-      li.dataset.id = String(booking.id);
+      el.myBookings.appendChild(createBookingListItem(booking, false));
+    }
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+}
 
-      const summary = document.createElement("span");
-      const durationLabel = booking.hours === 1 ? "1 h" : booking.hours + " h";
-      summary.textContent =
-        "#" +
-        booking.id +
-        " " +
-        booking.court_name +
-        ", " +
-        booking.play_date +
-        ", " +
-        slotLabel(booking.start_hour) +
-        " (" +
-        durationLabel +
-        ") – " +
-        formatRupees(booking.amount) +
-        " – " +
-        booking.status;
-      li.appendChild(summary);
+async function loadStaffBookings() {
+  el.staffBookings.replaceChildren();
+  if (!state.user || state.user.role !== "staff") {
+    el.staffSection.hidden = true;
+    el.staffDateLabel.textContent = "";
+    return;
+  }
 
-      if (booking.status === "booked") {
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "cancel-btn";
-        cancelBtn.textContent = "Cancel";
-        cancelBtn.addEventListener("click", () => cancelBooking(booking.id));
-        li.appendChild(cancelBtn);
-      }
+  const playDate = el.dateInput.value;
+  el.staffSection.hidden = false;
+  el.staffDateLabel.textContent = "Showing all customer bookings for " + playDate;
+  if (!playDate) {
+    return;
+  }
 
-      el.myBookings.appendChild(li);
+  try {
+    const params = new URLSearchParams({ date: playDate });
+    const data = await apiFetch("/api/admin/bookings?" + params.toString());
+    if (data.bookings.length === 0) {
+      const empty = document.createElement("li");
+      empty.textContent = "No bookings on " + playDate + ".";
+      el.staffBookings.appendChild(empty);
+      return;
+    }
+
+    for (const booking of data.bookings) {
+      el.staffBookings.appendChild(createBookingListItem(booking, true));
     }
   } catch (err) {
     showMessage(err.message, "error");
@@ -238,7 +300,7 @@ async function cancelBooking(bookingId) {
       method: "POST",
     });
     showMessage("Cancelled booking #" + cancelled.id + ".", "success");
-    await Promise.all([loadSlots(), loadMyBookings()]);
+    await Promise.all([loadSlots(), loadMyBookings(), loadStaffBookings()]);
   } catch (err) {
     showMessage(err.message, "error");
   }
@@ -252,7 +314,7 @@ async function checkSession() {
     state.user = null;
   }
   renderAuthState();
-  await loadMyBookings();
+  await Promise.all([loadMyBookings(), loadStaffBookings()]);
 }
 
 el.loginForm.addEventListener("submit", async (event) => {
@@ -270,7 +332,7 @@ el.loginForm.addEventListener("submit", async (event) => {
     state.user = data.user;
     el.loginForm.reset();
     renderAuthState();
-    await loadMyBookings();
+    await Promise.all([loadSlots(), loadMyBookings(), loadStaffBookings()]);
     showMessage("Welcome back, " + state.user.name + ".", "success");
   } catch (err) {
     showMessage(err.message, "error");
@@ -293,7 +355,7 @@ el.registerForm.addEventListener("submit", async (event) => {
     state.user = data.user;
     el.registerForm.reset();
     renderAuthState();
-    await loadMyBookings();
+    await Promise.all([loadSlots(), loadMyBookings(), loadStaffBookings()]);
     showMessage("Account created for " + state.user.name + ".", "success");
   } catch (err) {
     showMessage(err.message, "error");
@@ -306,7 +368,7 @@ el.logoutBtn.addEventListener("click", async () => {
     await apiFetch("/api/auth/logout", { method: "POST" });
     state.user = null;
     renderAuthState();
-    await loadMyBookings();
+    await Promise.all([loadSlots(), loadMyBookings(), loadStaffBookings()]);
     showMessage("Logged out.", "success");
   } catch (err) {
     showMessage(err.message, "error");
@@ -337,14 +399,17 @@ el.bookBtn.addEventListener("click", async () => {
       "Booked! Booking #" + booking.id + " – " + formatRupees(booking.amount),
       "success"
     );
-    await Promise.all([loadSlots(), loadMyBookings()]);
+    await Promise.all([loadSlots(), loadMyBookings(), loadStaffBookings()]);
   } catch (err) {
     showMessage(err.message, "error");
   }
 });
 
 el.courtSelect.addEventListener("change", loadSlots);
-el.dateInput.addEventListener("change", loadSlots);
+el.dateInput.addEventListener("change", () => {
+  loadSlots();
+  loadStaffBookings();
+});
 el.hoursSelect.addEventListener("change", loadQuote);
 
 async function init() {
