@@ -224,9 +224,36 @@ body {
 }
 
 .staff-date-label {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 0.9rem;
   color: var(--muted);
+}
+
+.staff-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.staff-header h2 {
+  margin: 0;
+}
+
+.staff-filter-field {
+  min-width: 220px;
+}
+
+.staff-subheading {
+  margin: 14px 0 8px;
+  font-size: 0.98rem;
+  color: var(--primary);
+}
+
+#staff-cancelled-group .staff-subheading {
+  color: var(--danger);
 }
 
 .bookings-list {

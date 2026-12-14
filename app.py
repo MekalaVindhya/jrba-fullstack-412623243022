@@ -42,7 +42,7 @@ def _resolve_db_path():
 
 
 def get_db():
-    conn = sqlite3.connect(_resolve_db_path())
+    conn = sqlite3.connect(_resolve_db_path(), timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -605,6 +605,61 @@ def admin_bookings():
         ).fetchall()
         bookings = [dict(row) for row in rows]
         return jsonify({"count": len(bookings), "date": play_date, "bookings": bookings}), 200
+    finally:
+        conn.close()
+
+
+@app.get("/api/admin/bookings/all")
+@staff_required
+def admin_all_bookings():
+    status_filter = request.args.get("status", "").strip().lower()
+    date_filter = request.args.get("date", "").strip()
+
+    details = {}
+    if status_filter and status_filter not in ("booked", "cancelled"):
+        details["status"] = "status must be 'booked' or 'cancelled'"
+    if date_filter and not is_valid_date(date_filter):
+        details["date"] = "Valid YYYY-MM-DD date is required"
+    if details:
+        return jsonify({"error": "Validation failed", "details": details}), 400
+
+    clauses = []
+    params = []
+    if status_filter:
+        clauses.append("b.status = ?")
+        params.append(status_filter)
+    if date_filter:
+        clauses.append("b.play_date = ?")
+        params.append(date_filter)
+
+    where_sql = ("WHERE " + " AND ".join(clauses) + " ") if clauses else ""
+
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT b.id, b.user_id, u.name AS customer_name, u.email AS customer_email, "
+            "b.court_id, c.name AS court_name, b.play_date, b.start_hour, b.hours, b.amount, b.status "
+            "FROM bookings b "
+            "JOIN users u ON b.user_id = u.id "
+            "JOIN courts c ON b.court_id = c.id "
+            + where_sql
+            + "ORDER BY b.play_date DESC, b.start_hour ASC, b.id DESC",
+            tuple(params),
+        ).fetchall()
+        bookings = [dict(row) for row in rows]
+        booked_count = sum(1 for item in bookings if item["status"] == "booked")
+        cancelled_count = sum(1 for item in bookings if item["status"] == "cancelled")
+        return (
+            jsonify(
+                {
+                    "count": len(bookings),
+                    "booked_count": booked_count,
+                    "cancelled_count": cancelled_count,
+                    "bookings": bookings,
+                }
+            ),
+            200,
+        )
     finally:
         conn.close()
 

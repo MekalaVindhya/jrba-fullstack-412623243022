@@ -217,3 +217,29 @@ def test_admin_bookings_staff_only_and_staff_cancel(client):
     staff_cancel = client.post("/api/bookings/3/cancel")
     assert staff_cancel.status_code == 200
     assert staff_cancel.get_json()["status"] == "cancelled"
+
+
+def test_admin_all_bookings_with_status_filters(client):
+    login(client, "arun@example.com", "Arun@2026")
+    assert client.get("/api/admin/bookings/all").status_code == 403
+
+    login(client, "nandhini@aadukalam.in", "Staff@2026")
+    all_resp = client.get("/api/admin/bookings/all")
+    assert all_resp.status_code == 200
+    data = all_resp.get_json()
+    assert data["count"] == 8
+    assert data["booked_count"] == 6
+    assert data["cancelled_count"] == 2
+    assert "customer_name" in data["bookings"][0]
+    assert "customer_email" in data["bookings"][0]
+
+    booked_resp = client.get("/api/admin/bookings/all?status=booked")
+    assert booked_resp.status_code == 200
+    assert booked_resp.get_json()["count"] == 6
+
+    cancelled_resp = client.get("/api/admin/bookings/all?status=cancelled")
+    assert cancelled_resp.status_code == 200
+    assert cancelled_resp.get_json()["count"] == 2
+
+    bad_status = client.get("/api/admin/bookings/all?status=invalid")
+    assert bad_status.status_code == 400

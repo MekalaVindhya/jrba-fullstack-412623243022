@@ -20,8 +20,12 @@ const el = {
   bookBtn: document.getElementById("book-btn"),
   myBookings: document.getElementById("my-bookings"),
   staffSection: document.getElementById("staff-section"),
+  staffScope: document.getElementById("staff-scope"),
   staffDateLabel: document.getElementById("staff-date-label"),
-  staffBookings: document.getElementById("staff-bookings"),
+  staffBookedGroup: document.getElementById("staff-booked-group"),
+  staffBookedList: document.getElementById("staff-booked-list"),
+  staffCancelledGroup: document.getElementById("staff-cancelled-group"),
+  staffCancelledList: document.getElementById("staff-cancelled-list"),
 };
 
 function showMessage(text, type) {
@@ -203,7 +207,10 @@ function createBookingListItem(booking, showCustomer) {
 
   const summary = document.createElement("span");
   const durationLabel = booking.hours === 1 ? "1 h" : booking.hours + " h";
-  const customerPart = showCustomer ? " – Customer: " + booking.customer_name : "";
+  const emailPart = booking.customer_email ? " (" + booking.customer_email + ")" : "";
+  const customerPart = showCustomer
+    ? " – Customer: " + booking.customer_name + emailPart
+    : "";
   summary.textContent =
     "#" +
     booking.id +
@@ -260,33 +267,75 @@ async function loadMyBookings() {
   }
 }
 
+function renderStaffList(listEl, items, emptyText) {
+  listEl.replaceChildren();
+  if (items.length === 0) {
+    const empty = document.createElement("li");
+    empty.textContent = emptyText;
+    listEl.appendChild(empty);
+    return;
+  }
+  for (const booking of items) {
+    listEl.appendChild(createBookingListItem(booking, true));
+  }
+}
+
 async function loadStaffBookings() {
-  el.staffBookings.replaceChildren();
+  el.staffBookedList.replaceChildren();
+  el.staffCancelledList.replaceChildren();
   if (!state.user || state.user.role !== "staff") {
     el.staffSection.hidden = true;
     el.staffDateLabel.textContent = "";
     return;
   }
 
+  const scope = el.staffScope ? el.staffScope.value : "all";
   const playDate = el.dateInput.value;
   el.staffSection.hidden = false;
-  el.staffDateLabel.textContent = "Showing all customer bookings for " + playDate;
-  if (!playDate) {
-    return;
+
+  const params = new URLSearchParams();
+  if (scope === "booked" || scope === "cancelled") {
+    params.set("status", scope);
+  } else if (scope === "date" && playDate) {
+    params.set("date", playDate);
   }
 
-  try {
-    const params = new URLSearchParams({ date: playDate });
-    const data = await apiFetch("/api/admin/bookings?" + params.toString());
-    if (data.bookings.length === 0) {
-      const empty = document.createElement("li");
-      empty.textContent = "No bookings on " + playDate + ".";
-      el.staffBookings.appendChild(empty);
-      return;
-    }
+  const query = params.toString();
+  const url = "/api/admin/bookings/all" + (query ? "?" + query : "");
 
-    for (const booking of data.bookings) {
-      el.staffBookings.appendChild(createBookingListItem(booking, true));
+  try {
+    const data = await apiFetch(url);
+    const booked = data.bookings.filter((b) => b.status === "booked");
+    const cancelled = data.bookings.filter((b) => b.status === "cancelled");
+
+    const scopeLabel =
+      scope === "date" && playDate ? "Date " + playDate : "All dates";
+    el.staffDateLabel.textContent =
+      scopeLabel +
+      ": " +
+      booked.length +
+      " currently booked, " +
+      cancelled.length +
+      " cancelled (" +
+      data.count +
+      " total).";
+
+    el.staffBookedGroup.hidden = scope === "cancelled";
+    el.staffCancelledGroup.hidden = scope === "booked";
+
+    if (!el.staffBookedGroup.hidden) {
+      renderStaffList(
+        el.staffBookedList,
+        booked,
+        "No active bookings found."
+      );
+    }
+    if (!el.staffCancelledGroup.hidden) {
+      renderStaffList(
+        el.staffCancelledList,
+        cancelled,
+        "No cancelled bookings found."
+      );
     }
   } catch (err) {
     showMessage(err.message, "error");
@@ -411,6 +460,7 @@ el.dateInput.addEventListener("change", () => {
   loadStaffBookings();
 });
 el.hoursSelect.addEventListener("change", loadQuote);
+el.staffScope.addEventListener("change", loadStaffBookings);
 
 async function init() {
   el.dateInput.value = todayISO();
