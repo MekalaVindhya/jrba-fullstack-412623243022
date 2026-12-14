@@ -20,3 +20,10 @@ test("quoteSummary formats total from quote.total without NaN", () => {
     "2 hours: ₹3,200 + GST ₹576 = ₹3,776"
   );
 });
+
+test("todayISO uses India timezone (Asia/Kolkata) after midnight IST", () => {
+  assert.strictEqual(
+    q.todayISO(new Date("2026-12-12T20:00:00Z")),
+    "2026-12-13"
+  );
+});
