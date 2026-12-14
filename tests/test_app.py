@@ -25,3 +25,10 @@ def test_health(client):
 
 def test_quote_weekday_morning():
     assert pricing.quote(400, "2026-12-14", 7, 1)["total"] == 472
+
+
+def test_quote_6pm_weekday_peak():
+    assert pricing.is_peak(18) is True
+    q = pricing.quote(400, "2026-12-14", 18, 1)
+    assert q["lines"][0]["rate"] == 500
+    assert q["total"] == 590
