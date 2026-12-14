@@ -49,3 +49,171 @@ def test_gst_half_rounds_up(client):
     assert data["subtotal"] == 375
     assert data["gst"] == 68
     assert data["total"] == 443
+
+
+def test_quote_weekend_peak_and_transition(client):
+    weekend = client.get("/api/quote?court_id=1&date=2026-12-12&start_hour=18&hours=2")
+    assert weekend.status_code == 200
+    w_data = weekend.get_json()
+    assert [line["rate"] for line in w_data["lines"]] == [1600, 1600]
+    assert w_data["subtotal"] == 3200
+    assert w_data["gst"] == 576
+    assert w_data["total"] == 3776
+
+    transition = client.get("/api/quote?court_id=4&date=2026-12-14&start_hour=17&hours=2")
+    assert transition.status_code == 200
+    t_data = transition.get_json()
+    assert [line["rate"] for line in t_data["lines"]] == [400, 500]
+    assert t_data["total"] == 1062
+
+    closing = client.get("/api/quote?court_id=3&date=2026-12-14&start_hour=20&hours=3")
+    assert closing.status_code == 400
+    assert closing.get_json()["details"]["slot"] == "Arena closes at 22:00"
+
+
+def test_courts_and_json_errors(client):
+    all_courts = client.get("/api/courts")
+    assert all_courts.status_code == 200
+    assert all_courts.get_json()["count"] == 5
+
+    badminton = client.get("/api/courts?sport=badminton")
+    assert badminton.status_code == 200
+    assert badminton.get_json()["count"] == 2
+
+    inactive = client.get("/api/courts/6")
+    assert inactive.status_code == 404
+    assert inactive.get_json() == {"error": "Court not found"}
+
+    not_found = client.get("/api/nothing")
+    assert not_found.status_code == 404
+    assert not_found.get_json() == {"error": "Not found"}
+
+    method_err = client.delete("/api/courts")
+    assert method_err.status_code == 405
+    assert method_err.get_json() == {"error": "Method not allowed"}
+
+
+def test_slots_multi_hour_cancelled_and_bad_date(client):
+    r1 = client.get("/api/courts/1/slots?date=2026-12-12")
+    assert r1.status_code == 200
+    slots1 = r1.get_json()["slots"]
+    assert len(slots1) == 16
+    unavailable = [s["hour"] for s in slots1 if not s["available"]]
+    assert unavailable == [18, 19, 20]
+
+    r2 = client.get("/api/courts/2/slots?date=2026-12-13")
+    assert r2.status_code == 200
+    assert all(s["available"] for s in r2.get_json()["slots"])
+
+    bad_date = client.get("/api/courts/1/slots?date=2026-02-30")
+    assert bad_date.status_code == 400
+    assert "date" in bad_date.get_json()["details"]
+
+
+def test_register_validation_conflict_and_role_ignored(client):
+    bad = client.post(
+        "/api/auth/register",
+        json={"name": "K", "email": "bad", "password": "short"},
+    )
+    assert bad.status_code == 400
+    assert set(bad.get_json()["details"].keys()) == {"name", "email", "password"}
+
+    ok = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Priya S",
+            "email": "PRIYA@Example.com",
+            "password": "Password1",
+            "role": "staff",
+        },
+    )
+    assert ok.status_code == 201
+    user = ok.get_json()["user"]
+    assert user["email"] == "priya@example.com"
+    assert user["role"] == "customer"
+    assert "password_hash" not in user
+
+    dup = client.post(
+        "/api/auth/register",
+        json={"name": "Priya Two", "email": "priya@example.com", "password": "Password1"},
+    )
+    assert dup.status_code == 409
+    assert dup.get_json() == {"error": "Email already registered"}
+
+
+def test_login_same_error_and_cookie_flags(client):
+    wrong_pw = login(client, "arun@example.com", "wrong")
+    wrong_email = login(client, "nobody@example.com", "Arun@2026")
+    assert wrong_pw.status_code == 401
+    assert wrong_email.status_code == 401
+    assert wrong_pw.get_json() == wrong_email.get_json() == {
+        "error": "Invalid email or password"
+    }
+
+    ok = login(client, "arun@example.com", "Arun@2026")
+    assert ok.status_code == 200
+    cookie = ok.headers.get("Set-Cookie", "")
+    assert "HttpOnly" in cookie
+    assert "SameSite=Lax" in cookie
+
+
+def test_booking_ignores_client_amount_and_detects_clash(client):
+    unauth = client.post(
+        "/api/bookings",
+        json={"court_id": 1, "date": "2026-12-12", "start_hour": 16, "hours": 2},
+    )
+    assert unauth.status_code == 401
+
+    login(client, "arun@example.com", "Arun@2026")
+    bad_types = client.post(
+        "/api/bookings",
+        json={"court_id": "1", "date": "12-12-2026", "start_hour": 5, "hours": 4},
+    )
+    assert bad_types.status_code == 400
+    assert set(bad_types.get_json()["details"].keys()) == {
+        "court_id",
+        "date",
+        "start_hour",
+        "hours",
+    }
+
+    created = client.post(
+        "/api/bookings",
+        json={
+            "court_id": 1,
+            "date": "2026-12-12",
+            "start_hour": 16,
+            "hours": 2,
+            "amount": 1,
+        },
+    )
+    assert created.status_code == 201
+    assert created.get_json()["amount"] == 3068
+
+    clash = client.post(
+        "/api/bookings",
+        json={"court_id": 1, "date": "2026-12-12", "start_hour": 17, "hours": 1},
+    )
+    assert clash.status_code == 409
+    assert clash.get_json() == {"error": "Slot already booked"}
+
+
+def test_admin_bookings_staff_only_and_staff_cancel(client):
+    login(client, "arun@example.com", "Arun@2026")
+    forbidden = client.get("/api/admin/bookings?date=2026-12-12")
+    assert forbidden.status_code == 403
+    assert forbidden.get_json() == {"error": "Staff only"}
+
+    already_cancelled = client.post("/api/bookings/8/cancel")
+    assert already_cancelled.status_code == 409
+
+    login(client, "nandhini@aadukalam.in", "Staff@2026")
+    admin_ok = client.get("/api/admin/bookings?date=2026-12-12")
+    assert admin_ok.status_code == 200
+    bookings = admin_ok.get_json()["bookings"]
+    assert len(bookings) == 4
+    assert "customer_name" in bookings[0]
+
+    staff_cancel = client.post("/api/bookings/3/cancel")
+    assert staff_cancel.status_code == 200
+    assert staff_cancel.get_json()["status"] == "cancelled"

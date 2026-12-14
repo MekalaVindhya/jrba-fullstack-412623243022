@@ -27,3 +27,8 @@ test("todayISO uses India timezone (Asia/Kolkata) after midnight IST", () => {
     "2026-12-13"
   );
 });
+
+test("formatRupees formats amounts with Indian comma grouping", () => {
+  assert.strictEqual(q.formatRupees(3540), "₹3,540");
+  assert.strictEqual(q.formatRupees(125000), "₹1,25,000");
+});
