@@ -1,0 +1,360 @@
+// app.js - Aadukalam Sports Arena booking page logic
+
+const state = {
+  user: null,
+  selectedHour: null,
+};
+
+const el = {
+  message: document.getElementById("message"),
+  authStatus: document.getElementById("auth-status"),
+  authForms: document.getElementById("auth-forms"),
+  userInfo: document.getElementById("user-info"),
+  logoutBtn: document.getElementById("logout-btn"),
+  loginForm: document.getElementById("login-form"),
+  registerForm: document.getElementById("register-form"),
+  courtSelect: document.getElementById("court-select"),
+  dateInput: document.getElementById("date-input"),
+  hoursSelect: document.getElementById("hours-select"),
+  slots: document.getElementById("slots"),
+  quote: document.getElementById("quote"),
+  bookBtn: document.getElementById("book-btn"),
+  myBookings: document.getElementById("my-bookings"),
+};
+
+function showMessage(text, type) {
+  el.message.textContent = text;
+  el.message.className = "message " + (type === "error" ? "error" : "success");
+  el.message.hidden = false;
+}
+
+function clearMessage() {
+  el.message.textContent = "";
+  el.message.hidden = true;
+}
+
+function formatApiError(data, status) {
+  if (!data || typeof data !== "object") {
+    return "Request failed (HTTP " + status + ")";
+  }
+  const base = data.error || "Request failed";
+  if (data.details && typeof data.details === "object") {
+    const parts = Object.entries(data.details).map(
+      ([field, msg]) => field + ": " + msg
+    );
+    if (parts.length > 0) {
+      return base + " (" + parts.join("; ") + ")";
+    }
+  }
+  return base;
+}
+
+// AI-assisted (Gemini), checked by me
+async function apiFetch(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (_networkErr) {
+    throw new Error("Could not reach the server. Please check your connection.");
+  }
+
+  let data = null;
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    try {
+      data = await response.json();
+    } catch (_jsonErr) {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(formatApiError(data, response.status));
+  }
+  return data;
+}
+
+function renderAuthState() {
+  if (state.user) {
+    el.userInfo.textContent =
+      "Logged in as " + state.user.name + " (" + state.user.role + ")";
+    el.authStatus.hidden = false;
+    el.authForms.hidden = true;
+  } else {
+    el.userInfo.textContent = "";
+    el.authStatus.hidden = true;
+    el.authForms.hidden = false;
+  }
+}
+
+async function loadCourts() {
+  const data = await apiFetch("/api/courts");
+  el.courtSelect.replaceChildren();
+  for (const court of data.courts) {
+    const opt = document.createElement("option");
+    opt.value = String(court.id);
+    opt.textContent =
+      court.name + " – " + formatRupees(court.price_per_hour) + "/hour";
+    el.courtSelect.appendChild(opt);
+  }
+}
+
+function updateQuotePlaceholder() {
+  if (state.selectedHour === null) {
+    el.quote.textContent = "Select an available slot to see the price quote.";
+  }
+}
+
+// AI-assisted (Gemini), checked by me
+async function loadQuote() {
+  if (state.selectedHour === null) {
+    updateQuotePlaceholder();
+    return;
+  }
+  const courtId = el.courtSelect.value;
+  const playDate = el.dateInput.value;
+  const hours = el.hoursSelect.value;
+  if (!courtId || !playDate) {
+    return;
+  }
+
+  el.quote.textContent = "Loading quote…";
+  try {
+    const url = buildQuoteUrl(courtId, playDate, state.selectedHour, hours);
+    const quote = await apiFetch(url);
+    el.quote.textContent = quoteSummary(quote);
+  } catch (err) {
+    el.quote.textContent = err.message;
+  }
+}
+
+// AI-assisted (Gemini), checked by me
+async function loadSlots() {
+  const courtId = el.courtSelect.value;
+  const playDate = el.dateInput.value;
+  if (!courtId || !playDate) {
+    return;
+  }
+
+  state.selectedHour = null;
+  updateQuotePlaceholder();
+  el.slots.textContent = "Loading…";
+
+  try {
+    const params = new URLSearchParams({ date: playDate });
+    const data = await apiFetch("/api/courts/" + courtId + "/slots?" + params.toString());
+    el.slots.replaceChildren();
+
+    for (const slot of data.slots) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.hour = String(slot.hour);
+      btn.textContent = slotLabel(slot.hour);
+
+      if (slot.available) {
+        btn.className = "slot-btn available";
+        btn.addEventListener("click", () => {
+          for (const other of el.slots.querySelectorAll(".slot-btn")) {
+            other.classList.remove("selected");
+          }
+          btn.classList.add("selected");
+          state.selectedHour = slot.hour;
+          loadQuote();
+        });
+      } else {
+        btn.className = "slot-btn booked";
+        btn.disabled = true;
+      }
+      el.slots.appendChild(btn);
+    }
+  } catch (err) {
+    el.slots.replaceChildren();
+    showMessage(err.message, "error");
+  }
+}
+
+// AI-assisted (Gemini), checked by me
+async function loadMyBookings() {
+  el.myBookings.replaceChildren();
+  if (!state.user) {
+    const empty = document.createElement("li");
+    empty.textContent = "Log in to view your bookings.";
+    el.myBookings.appendChild(empty);
+    return;
+  }
+
+  try {
+    const data = await apiFetch("/api/bookings/mine");
+    if (data.bookings.length === 0) {
+      const empty = document.createElement("li");
+      empty.textContent = "No bookings yet.";
+      el.myBookings.appendChild(empty);
+      return;
+    }
+
+    for (const booking of data.bookings) {
+      const li = document.createElement("li");
+      li.dataset.id = String(booking.id);
+
+      const summary = document.createElement("span");
+      const durationLabel = booking.hours === 1 ? "1 h" : booking.hours + " h";
+      summary.textContent =
+        "#" +
+        booking.id +
+        " " +
+        booking.court_name +
+        ", " +
+        booking.play_date +
+        ", " +
+        slotLabel(booking.start_hour) +
+        " (" +
+        durationLabel +
+        ") – " +
+        formatRupees(booking.amount) +
+        " – " +
+        booking.status;
+      li.appendChild(summary);
+
+      if (booking.status === "booked") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "cancel-btn";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => cancelBooking(booking.id));
+        li.appendChild(cancelBtn);
+      }
+
+      el.myBookings.appendChild(li);
+    }
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+}
+
+async function cancelBooking(bookingId) {
+  clearMessage();
+  try {
+    const cancelled = await apiFetch("/api/bookings/" + bookingId + "/cancel", {
+      method: "POST",
+    });
+    showMessage("Cancelled booking #" + cancelled.id + ".", "success");
+    await Promise.all([loadSlots(), loadMyBookings()]);
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+}
+
+async function checkSession() {
+  try {
+    const data = await apiFetch("/api/auth/me");
+    state.user = data.user;
+  } catch (_err) {
+    state.user = null;
+  }
+  renderAuthState();
+  await loadMyBookings();
+}
+
+el.loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearMessage();
+  const email = document.getElementById("login-email").value;
+  const password = document.getElementById("login-password").value;
+
+  try {
+    const data = await apiFetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    state.user = data.user;
+    el.loginForm.reset();
+    renderAuthState();
+    await loadMyBookings();
+    showMessage("Welcome back, " + state.user.name + ".", "success");
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+});
+
+el.registerForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearMessage();
+  const name = document.getElementById("reg-name").value;
+  const email = document.getElementById("reg-email").value;
+  const password = document.getElementById("reg-password").value;
+
+  try {
+    const data = await apiFetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, email, password }),
+    });
+    state.user = data.user;
+    el.registerForm.reset();
+    renderAuthState();
+    await loadMyBookings();
+    showMessage("Account created for " + state.user.name + ".", "success");
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+});
+
+el.logoutBtn.addEventListener("click", async () => {
+  clearMessage();
+  try {
+    await apiFetch("/api/auth/logout", { method: "POST" });
+    state.user = null;
+    renderAuthState();
+    await loadMyBookings();
+    showMessage("Logged out.", "success");
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+});
+
+el.bookBtn.addEventListener("click", async () => {
+  clearMessage();
+  if (state.selectedHour === null) {
+    showMessage("Please select an available time slot first.", "error");
+    return;
+  }
+
+  const payload = {
+    court_id: Number(el.courtSelect.value),
+    date: el.dateInput.value,
+    start_hour: Number(state.selectedHour),
+    hours: Number(el.hoursSelect.value),
+  };
+
+  try {
+    const booking = await apiFetch("/api/bookings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    showMessage(
+      "Booked! Booking #" + booking.id + " – " + formatRupees(booking.amount),
+      "success"
+    );
+    await Promise.all([loadSlots(), loadMyBookings()]);
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+});
+
+el.courtSelect.addEventListener("change", loadSlots);
+el.dateInput.addEventListener("change", loadSlots);
+el.hoursSelect.addEventListener("change", loadQuote);
+
+async function init() {
+  el.dateInput.value = todayISO();
+  try {
+    await loadCourts();
+    await Promise.all([loadSlots(), checkSession()]);
+  } catch (err) {
+    showMessage(err.message, "error");
+  }
+}
+
+init();
