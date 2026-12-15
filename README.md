@@ -65,3 +65,4 @@ Full-stack court booking application built with **Flask**, **SQLite (`sqlite3`)*
 | `GET /api/bookings/mine` | Login | Lists the logged-in user's bookings | `200`, `401` |
 | `POST /api/bookings/<id>/cancel` | Owner or Staff | Cancels a booking | `200`, `401`, `403`, `404`, `409` |
 | `GET /api/admin/bookings?date=YYYY-MM-DD` | Staff | Lists all bookings on a date with `customer_name` | `200`, `400`, `401`, `403` |
+| `GET /api/admin/bookings/all` | Staff | Lists all bookings across all dates (optional `?status=` / `?date=`) with `customer_name` & `customer_email` | `200`, `400`, `401`, `403` |
